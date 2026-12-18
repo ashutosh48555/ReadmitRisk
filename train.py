@@ -1,133 +1,266 @@
-"""
-Rebuild the model artifacts used by app.py.
+"""Train and evaluate the ReadmitRisk model.
 
-This script reproduces the training pipeline from ReadmitRisk_Main_Notebook.ipynb
-(cleaning -> label encoding -> 80/20 stratified split -> StandardScaler ->
-soft-voting ensemble of Random Forest + XGBoost + Logistic Regression) so the
-saved .pkl files always match the library versions in requirements.txt.
+What this script does, in order:
+
+1. Loads the UCI Diabetes 130-US hospitals data and drops stays that ended in
+   death or hospice (they cannot be readmitted).
+2. Holds out 20% of *patients* (not rows) as a final test set, so nobody in
+   the test set was seen during training.
+3. Runs 5-fold GroupKFold on the remaining patients for a logistic-regression
+   baseline and the gradient-boosting model.
+4. Picks the risk tiers from the cross-validation predictions only:
+   High = top 20% of risk, Medium = next 30%, Low = bottom 50%.
+5. Trains the final model, scores the untouched test patients and writes
+   models/readmitrisk_model.joblib, models/metrics.json and charts in reports/.
 
 Run:  python train.py
 """
 
+from __future__ import annotations
+
+import json
+import platform
+from datetime import date
 from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier, VotingClassifier
+import sklearn
+import xgboost
+from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import (accuracy_score, f1_score, precision_score,
-                             recall_score, roc_auc_score)
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import LabelEncoder, StandardScaler
-from xgboost import XGBClassifier
+from sklearn.metrics import (average_precision_score, brier_score_loss,
+                             roc_auc_score)
+from sklearn.model_selection import GroupKFold, GroupShuffleSplit
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+from readmitrisk.features import (AUDIT_FIELDS, BOOL_FEATURES, CATEGORICAL_FEATURES,
+                                  NUMERIC_FEATURES, PATIENT_FIELDS, TARGET,
+                                  load_training_table, validate_patients)
+from readmitrisk.model import ReadmitModel, build_pipeline
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "dataset" / "diabetic_data.csv"
 MODELS = ROOT / "models"
-
-FEATURES = [
-    "race", "gender", "age",
-    "admission_type_id", "discharge_disposition_id", "admission_source_id",
-    "time_in_hospital", "num_lab_procedures", "num_procedures",
-    "num_medications", "number_diagnoses",
-    "number_outpatient", "number_emergency", "number_inpatient",
-    "diag_1", "diag_2", "diag_3",
-    "max_glu_serum", "A1Cresult",
-    "metformin", "insulin", "glyburide", "glipizide", "glimepiride",
-    "change", "diabetesMed",
-]
+REPORTS = ROOT / "reports"
+SEED = 42
 
 
-def clean(df: pd.DataFrame) -> pd.DataFrame:
-    df = df.replace({"?": np.nan, "": np.nan, " ": np.nan})
-    df = df.drop(columns=["encounter_id", "patient_nbr"], errors="ignore")
-
-    missing_pct = df.isnull().mean() * 100
-    df = df.drop(columns=missing_pct[missing_pct > 50].index.tolist(), errors="ignore")
-    df = df.drop(columns=["payer_code", "medical_specialty"], errors="ignore")
-
-    # ICD-9 codes -> integer (V-codes -> 900..., E-codes -> 800..., drop decimals)
-    for col in ["diag_1", "diag_2", "diag_3"]:
-        s = df[col].astype(str).str.replace("V", "900", regex=False)
-        s = s.str.replace("E", "800", regex=False).str.split(".").str[0]
-        df[col] = pd.to_numeric(s, errors="coerce").fillna(0).astype(int)
-
-    df["readmitted_binary"] = (df["readmitted"] == "<30").astype(int)
-    df = df.drop(columns=["readmitted"])
-
-    for col in ["admission_type_id", "discharge_disposition_id", "admission_source_id"]:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
-        df[col] = df[col].fillna(df[col].mode()[0]).astype(int)
-
-    for col in ["time_in_hospital", "num_lab_procedures", "num_procedures",
-                "num_medications", "number_diagnoses", "number_outpatient",
-                "number_emergency", "number_inpatient"]:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
-        df[col] = df[col].fillna(df[col].median()).astype(int)
-
-    return df.dropna(subset=["age", "gender"])
+def baseline_pipeline() -> Pipeline:
+    cats = list(CATEGORICAL_FEATURES)
+    pre = ColumnTransformer([
+        ("cat", OneHotEncoder(handle_unknown="ignore"), cats),
+        ("num", StandardScaler(), NUMERIC_FEATURES + BOOL_FEATURES),
+    ])
+    return Pipeline([("prep", pre), ("model", LogisticRegression(max_iter=2000))])
 
 
-def encode(df: pd.DataFrame):
-    features = [c for c in FEATURES if c in df.columns]
-    df = df[features + ["readmitted_binary"]].copy()
-    categorical = [c for c in features if not pd.api.types.is_numeric_dtype(df[c])]
-
-    encoders = {}
-    for col in categorical:
-        values = df[col].astype(object).where(df[col].notna(), "Unknown").astype(str)
-        values = values.replace("nan", "Unknown")
-        le = LabelEncoder()
-        df[col] = le.fit_transform(values)
-        encoders[col] = le
-    return df, features, encoders
-
-
-def metrics(y_true, y_prob, threshold=0.5):
-    y_pred = (y_prob >= threshold).astype(int)
+def capture(y, p, top_share=None, cutoff=None):
+    """Share of readmissions caught if we flag the riskiest patients."""
+    flag = p >= (np.quantile(p, 1 - top_share) if cutoff is None else cutoff)
+    caught = (flag & (y == 1)).sum()
     return {
-        "Accuracy": accuracy_score(y_true, y_pred),
-        "Precision": precision_score(y_true, y_pred, zero_division=0),
-        "Recall": recall_score(y_true, y_pred),
-        "F1": f1_score(y_true, y_pred),
-        "AUC": roc_auc_score(y_true, y_prob),
+        "flagged_share": float(flag.mean()),
+        "recall": float(caught / y.sum()),
+        "precision": float(caught / max(flag.sum(), 1)),
+        "lift": float((caught / max(flag.sum(), 1)) / y.mean()),
+    }
+
+
+def summary(y, p) -> dict:
+    return {
+        "roc_auc": float(roc_auc_score(y, p)),
+        "pr_auc": float(average_precision_score(y, p)),
+        "brier": float(brier_score_loss(y, p)),
+        "prevalence": float(y.mean()),
+        "top_10pct": capture(y, p, 0.10),
+        "top_20pct": capture(y, p, 0.20),
+        "top_30pct": capture(y, p, 0.30),
     }
 
 
 def main():
-    df, features, encoders = encode(clean(pd.read_csv(DATA)))
-    X, y = df[features], df["readmitted_binary"]
+    table = load_training_table(DATA)
+    X = validate_patients(table)
+    y = table[TARGET].to_numpy()
+    groups = table["patient_nbr"].to_numpy()
+    print(f"{len(X):,} stays, {len(set(groups)):,} patients, {y.mean():.1%} readmitted <30 days")
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.2, random_state=42, stratify=y
-    )
-    scaler = StandardScaler()
-    X_train_s = pd.DataFrame(scaler.fit_transform(X_train), columns=features)
-    X_test_s = pd.DataFrame(scaler.transform(X_test), columns=features)
+    dev, test = next(GroupShuffleSplit(1, test_size=0.2, random_state=SEED).split(X, y, groups))
+    Xd, yd, gd = X.iloc[dev], y[dev], groups[dev]
+    Xt, yt = X.iloc[test], y[test]
+    assert not set(gd) & set(groups[test]), "patient leak between dev and test"
 
-    rf = RandomForestClassifier(n_estimators=100, max_depth=15, min_samples_split=20,
-                                random_state=42, class_weight="balanced", n_jobs=-1)
-    xgb = XGBClassifier(n_estimators=100, learning_rate=0.1, max_depth=6,
-                        random_state=42, eval_metric="logloss")
-    lr = LogisticRegression(max_iter=1000, random_state=42, class_weight="balanced")
-    ensemble = VotingClassifier([("rf", rf), ("xgb", xgb), ("lr", lr)], voting="soft")
+    cv = {"logistic_regression": [], "xgboost": []}
+    oof = np.zeros(len(Xd))
+    for k, (a, b) in enumerate(GroupKFold(5).split(Xd, yd, gd)):
+        for name, make in [("logistic_regression", baseline_pipeline), ("xgboost", build_pipeline)]:
+            m = make().fit(Xd.iloc[a], yd[a])
+            p = m.predict_proba(Xd.iloc[b])[:, 1]
+            cv[name].append({"roc_auc": roc_auc_score(yd[b], p),
+                             "pr_auc": average_precision_score(yd[b], p)})
+            if name == "xgboost":
+                oof[b] = p
+        print(f"fold {k + 1}: " + "  ".join(f"{n} AUC {v[-1]['roc_auc']:.3f}" for n, v in cv.items()))
 
-    results = {}
-    for name, model in [("Random Forest", rf), ("XGBoost", xgb),
-                        ("Logistic Regression", lr), ("Voting Ensemble", ensemble)]:
-        model.fit(X_train_s, y_train)
-        results[name] = metrics(y_test, model.predict_proba(X_test_s)[:, 1])
-        print(f"{name:20s} " + "  ".join(f"{k}={v:.4f}" for k, v in results[name].items()))
+    cv_summary = {
+        name: {m: {"mean": float(np.mean([f[m] for f in folds])),
+                   "std": float(np.std([f[m] for f in folds]))} for m in ("roc_auc", "pr_auc")}
+        for name, folds in cv.items()
+    }
+
+    high_cut, med_cut = np.quantile(oof, 0.80), np.quantile(oof, 0.50)
+    tier_of = lambda p: np.where(p >= high_cut, "High", np.where(p >= med_cut, "Medium", "Low"))
+    oof_tiers = tier_of(oof)
+    tiers = {
+        "high_cutoff": float(high_cut),
+        "medium_cutoff": float(med_cut),
+        "observed_rate": {t: float(yd[oof_tiers == t].mean()) for t in ("High", "Medium", "Low")},
+        # risk at every percentile of cross-validated predictions, to say
+        # "riskier than N% of discharged patients"
+        "percentiles": [float(v) for v in np.quantile(oof, np.linspace(0, 1, 101))],
+    }
+
+    final = build_pipeline().fit(Xd, yd)
+    pt = final.predict_proba(Xt)[:, 1]
+    test_tiers = tier_of(pt)
+    test_metrics = summary(yt, pt)
+    test_metrics["high_tier"] = capture(yt, pt, cutoff=high_cut)
+    test_metrics["tier_readmit_rate"] = {t: float(yt[test_tiers == t].mean()) for t in ("High", "Medium", "Low")}
+    bins = pd.qcut(pt, 10, labels=False, duplicates="drop")
+    test_metrics["calibration"] = [
+        {"predicted": float(pt[bins == b].mean()), "observed": float(yt[bins == b].mean())}
+        for b in sorted(set(bins))
+    ]
+    baseline = baseline_pipeline().fit(Xd, yd)
+    test_metrics["logistic_regression_roc_auc"] = float(roc_auc_score(yt, baseline.predict_proba(Xt)[:, 1]))
+
+    # Fairness audit: does the model work as well for every group?
+    audit = table.iloc[test].reset_index(drop=True)
+    fairness = {}
+    for col in AUDIT_FIELDS:
+        fairness[col] = {}
+        for group in sorted(audit[col].unique()):
+            mask = (audit[col] == group).to_numpy()
+            if mask.sum() < 200 or yt[mask].sum() < 20:
+                continue
+            fairness[col][group] = {
+                "stays": int(mask.sum()),
+                "readmit_rate": float(yt[mask].mean()),
+                "roc_auc": float(roc_auc_score(yt[mask], pt[mask])),
+                "flagged_high": float((test_tiers[mask] == "High").mean()),
+                "high_tier_recall": capture(yt[mask], pt[mask], cutoff=high_cut)["recall"],
+            }
+    test_metrics["fairness"] = fairness
+
+    metrics = {
+        "data": {"stays": int(len(X)), "patients": int(len(set(groups))),
+                 "test_stays": int(len(Xt)), "test_patients": int(len(set(groups[test]))),
+                 "test_readmissions": int(yt.sum())},
+        "cross_validation": cv_summary,
+        "test": test_metrics,
+        "tiers": tiers,
+    }
+    meta = {"trained_on": date.today().isoformat(), "python": platform.python_version(),
+            "scikit_learn": sklearn.__version__, "xgboost": xgboost.__version__,
+            "features": PATIENT_FIELDS}
 
     MODELS.mkdir(exist_ok=True)
-    joblib.dump(ensemble, MODELS / "best_readmission_model.pkl", compress=3)
-    joblib.dump(scaler, MODELS / "scaler.pkl")
-    joblib.dump(encoders, MODELS / "label_encoders.pkl")
-    joblib.dump(features, MODELS / "feature_names.pkl")
-    pd.DataFrame(results).T.sort_values("AUC", ascending=False).to_csv(
-        MODELS / "model_performance_summary.csv")
-    print("Saved artifacts to", MODELS)
+    bundle = {"pipeline": final, "tiers": tiers, "metrics": metrics, "meta": meta}
+    joblib.dump(bundle, MODELS / "readmitrisk_model.joblib", compress=3)
+    (MODELS / "metrics.json").write_text(json.dumps(metrics, indent=2))
+
+    t = test_metrics
+    print(f"\nCV  XGBoost AUC {cv_summary['xgboost']['roc_auc']['mean']:.3f} "
+          f"± {cv_summary['xgboost']['roc_auc']['std']:.3f} | "
+          f"LogReg {cv_summary['logistic_regression']['roc_auc']['mean']:.3f}")
+    print(f"TEST AUC {t['roc_auc']:.3f}  PR-AUC {t['pr_auc']:.3f}  Brier {t['brier']:.4f}")
+    print(f"High tier: flags {t['high_tier']['flagged_share']:.1%}, catches "
+          f"{t['high_tier']['recall']:.1%} of readmissions, lift {t['high_tier']['lift']:.2f}x")
+    print("Tier readmit rates:", {k: f"{v:.1%}" for k, v in t["tier_readmit_rate"].items()})
+
+    make_charts(yt, pt, final, Xt, high_cut)
+    write_sample(test)
+
+
+def make_charts(y, p, pipeline, X, high_cut):
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from sklearn.metrics import precision_recall_curve, roc_curve
+    except ImportError:
+        print("matplotlib not installed; skipping charts")
+        return
+    REPORTS.mkdir(exist_ok=True)
+    ink, accent, muted = "#1f2933", "#0f766e", "#9aa5b1"
+    plt.rcParams.update({"font.size": 10, "axes.spines.top": False, "axes.spines.right": False,
+                         "axes.edgecolor": muted, "axes.labelcolor": ink, "xtick.color": ink,
+                         "ytick.color": ink})
+
+    fig, ax = plt.subplots(figsize=(5, 4))
+    order = np.argsort(-p)
+    caught = np.cumsum(y[order]) / y.sum()
+    share = np.arange(1, len(p) + 1) / len(p)
+    ax.plot(share * 100, caught * 100, color=accent, lw=2, label="ReadmitRisk")
+    ax.plot([0, 100], [0, 100], color=muted, ls="--", lw=1, label="Random list")
+    high = p >= high_cut
+    hx, hy = high.mean() * 100, (y[high].sum() / y.sum()) * 100
+    ax.scatter([hx], [hy], color=accent, zorder=3)
+    ax.annotate(f"High tier: {hx:.0f}% of patients,\n{hy:.0f}% of readmissions", (hx, hy),
+                xytext=(hx + 8, hy - 16), color=ink)
+    ax.set_xlabel("% of discharged patients flagged (highest risk first)")
+    ax.set_ylabel("% of 30-day readmissions caught")
+    ax.legend(frameon=False, loc="lower right")
+    fig.tight_layout(); fig.savefig(REPORTS / "capture_curve.png", dpi=160); plt.close(fig)
+
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.8))
+    fpr, tpr, _ = roc_curve(y, p)
+    axes[0].plot(fpr, tpr, color=accent, lw=2)
+    axes[0].plot([0, 1], [0, 1], color=muted, ls="--", lw=1)
+    axes[0].set_title(f"ROC (AUC {roc_auc_score(y, p):.3f})", color=ink)
+    axes[0].set_xlabel("False positive rate"); axes[0].set_ylabel("True positive rate")
+    prec, rec, _ = precision_recall_curve(y, p)
+    axes[1].plot(rec, prec, color=accent, lw=2)
+    axes[1].axhline(y.mean(), color=muted, ls="--", lw=1)
+    axes[1].set_title(f"Precision-recall (PR-AUC {average_precision_score(y, p):.3f})", color=ink)
+    axes[1].set_xlabel("Recall"); axes[1].set_ylabel("Precision")
+    fig.tight_layout(); fig.savefig(REPORTS / "roc_pr.png", dpi=160); plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(4.5, 4))
+    bins = pd.qcut(p, 10, labels=False, duplicates="drop")
+    pm = [p[bins == b].mean() for b in sorted(set(bins))]
+    om = [y[bins == b].mean() for b in sorted(set(bins))]
+    lim = max(max(pm), max(om)) * 1.1
+    ax.plot([0, lim], [0, lim], color=muted, ls="--", lw=1)
+    ax.plot(pm, om, "o-", color=accent)
+    ax.set_xlabel("Predicted risk (decile average)"); ax.set_ylabel("Observed readmission rate")
+    ax.set_title("Calibration on test patients", color=ink)
+    fig.tight_layout(); fig.savefig(REPORTS / "calibration.png", dpi=160); plt.close(fig)
+
+    from readmitrisk.features import LABELS
+    model = ReadmitModel({"pipeline": pipeline, "tiers": {"high_cutoff": 1, "medium_cutoff": 1,
+                                                          "observed_rate": {}}})
+    contrib = model.contributions(X).abs().mean().sort_values().tail(10)
+    fig, ax = plt.subplots(figsize=(6, 4))
+    ax.barh([LABELS[c] for c in contrib.index], contrib.values, color=accent)
+    ax.set_xlabel("Average impact on predicted risk (|SHAP|, log-odds)")
+    ax.set_title("What drives the score", color=ink)
+    fig.tight_layout(); fig.savefig(REPORTS / "feature_importance.png", dpi=160); plt.close(fig)
+    print("Charts written to", REPORTS)
+
+
+def write_sample(test_idx):
+    """25 test-set stays in the hospital export format, for the app's batch page."""
+    raw = pd.read_csv(DATA, low_memory=False)
+    from readmitrisk.features import EXPIRED_OR_HOSPICE
+    raw = raw[~pd.to_numeric(raw["discharge_disposition_id"], errors="coerce").isin(EXPIRED_OR_HOSPICE)]
+    raw = raw.reset_index(drop=True).iloc[test_idx]
+    sample = raw.sample(25, random_state=SEED).drop(columns=["readmitted"])
+    (ROOT / "data").mkdir(exist_ok=True)
+    sample.to_csv(ROOT / "data" / "sample_discharge_list.csv", index=False)
 
 
 if __name__ == "__main__":

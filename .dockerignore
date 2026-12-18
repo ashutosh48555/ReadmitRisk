@@ -1,0 +1,9 @@
+dataset/
+notebooks/
+reports/
+docs/
+tests/
+.git/
+.streamlit/
+__pycache__/
+*.pyc

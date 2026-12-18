@@ -1,243 +1,124 @@
-# 🏥 ReadmitRisk AI - Hospital Readmission Risk Predictor
+# ReadmitRisk
 
-[![Python](https://img.shields.io/badge/Python-3.8%2B-blue)](https://www.python.org/)
-[![Streamlit](https://img.shields.io/badge/Streamlit-1.29-red)](https://streamlit.io/)
-[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
-[![ML](https://img.shields.io/badge/ML-Ensemble%20Model-orange)](https://scikit-learn.org/)
+**Which diabetic patients are most likely to be back in hospital within 30 days, and what
+should the discharge team do about it?**
 
-> **An intelligent patient-facing application that predicts 30-day hospital readmission risk using advanced machine learning and AI-powered insights**
+ReadmitRisk scores a patient at discharge, explains the score, and turns the reasons into
+follow-up steps. It works for one patient or a whole discharge list, in a Streamlit app or
+over a REST API.
 
-**Developer:** Ashutosh Kumar Singh  
-**Dataset:** UCI Diabetes 130-US Hospitals (101,767 patient records)  
-**Model:** Voting Ensemble (Random Forest + XGBoost + Logistic Regression)  
-**Performance:** 0.678 AUC-ROC on a held-out 20% test set
+**[Open the live app](https://readmitrisk.streamlit.app/)**
 
-📖 **[Read Comprehensive Documentation →](PROJECT_OVERVIEW.md)**
-🌐 **[Live Streamlit App →](https://readmitrisk.streamlit.app/)**
+![tests](https://github.com/ashutosh48555/ReadmitRisk/actions/workflows/ci.yml/badge.svg)
 
----
+## Results on 13,998 patients the model never saw
 
-## 🚀 Quick Start
+| | |
+|---|---|
+| ROC-AUC | **0.670** (5-fold CV 0.670 ± 0.010; logistic regression baseline 0.662) |
+| High tier (riskiest 20%) | catches **38%** of readmissions, **1.96x** better than random |
+| Readmitted within 30 days, by tier | High 22.0%, Medium 12.0%, Low 6.5% |
+| Calibration | Brier score 0.095; predicted and actual rates match by decile |
 
-### Prerequisites
-- Python 3.11+
-- 4GB RAM (8GB recommended)
-- Google Gemini API keys (for AI insights)
+The model was tested on patients, not rows, so nobody in the test set was seen during
+training. See [`docs/IMPROVEMENTS.md`](docs/IMPROVEMENTS.md) for why that matters and what
+the original version got wrong.
 
-### Installation
+![Readmissions caught vs patients flagged](reports/capture_curve.png)
+
+## Why this problem
+
+US hospitals with more readmissions than expected lose up to 3% of their Medicare base
+payments under the Hospital Readmissions Reduction Program
+([CMS](https://www.cms.gov/medicare/payment/prospective-payment-systems/acute-inpatient-pps/hospital-readmissions-reduction-program-hrrp)).
+Their transition-of-care teams call patients after discharge and book early follow-up, but
+they cannot call everyone. ReadmitRisk gives them a ranked list and a reason for each name.
+
+## What it does
+
+- **One patient:** enter the stay, get the 30-day risk, the tier, where the patient stands
+  ("riskier than 94% of discharged patients"), what raised and lowered the score, and a
+  checklist of follow-up steps. Download it all as a PDF.
+- **Discharge list:** upload a CSV of today's discharges and get them ranked, with the main
+  reason and next step for each.
+- **Handoff note (optional):** Gemini writes a short note for the care team using only the
+  model's reasons. Without an API key the checklist still works.
+- **How good is it?:** the test results and a fairness check across gender and race.
+
+## How it works
+
+```
+UCI export or form  ->  readmitrisk.features   map codes to readable fields,
+                                               group ICD-9 diagnoses, keep "Not tested" labs
+                    ->  Pipeline               one-hot encoding + XGBoost
+                    ->  ReadmitModel.explain   risk, tier, percentile,
+                                               top reasons from TreeSHAP contributions
+                    ->  care_actions           reasons -> follow-up steps
+```
+
+- **Data:** [UCI Diabetes 130-US hospitals, 1999-2008](https://archive.ics.uci.edu/dataset/296/diabetes+130-us+hospitals+for+years+1999-2008):
+  101,766 stays from 71,518 patients. Stays that ended in death or hospice are removed,
+  leaving 99,343.
+- **Split:** 80/20 by patient, then 5-fold `GroupKFold` on the 80% for model choice and
+  tier cut-offs. The 20% is only used once, for the numbers above.
+- **Features:** 21 fields a discharge nurse can see, such as past-year hospital stays,
+  discharge destination, main diagnosis group, HbA1c result and insulin change. Race is not
+  used.
+- **Biggest drivers:** past-year hospital stays, then discharge destination, main diagnosis
+  and age.
+
+## Run it
 
 ```bash
-# 1. Clone repository
 git clone https://github.com/ashutosh48555/ReadmitRisk.git
 cd ReadmitRisk
+pip install -r requirements-dev.txt
 
-# 2. Create virtual environment
-python -m venv venv
-source venv/bin/activate  # Linux/Mac
-# venv\Scripts\activate   # Windows
-
-# 3. Install dependencies
-pip install -r requirements.txt
-
-# 4. Configure API keys
-mkdir .streamlit
-echo 'GEMINI_API_KEYS = ["your-key-1", "your-key-2"]' > .streamlit/secrets.toml
-echo 'GEMINI_MODEL = "gemini-2.5-flash"' >> .streamlit/secrets.toml
-
-# 5. Run application
-streamlit run app.py
+streamlit run app.py                    # the app, at http://localhost:8501
+uvicorn api.main:app --port 8000        # the API, docs at http://localhost:8000/docs
+pytest                                  # 28 tests
+python train.py                         # retrain (about 20 s) and redraw reports/
+python scripts/compare_old_vs_new.py    # re-measure the old pipeline's problems
 ```
 
-**Access at:** http://localhost:8501
-
-To rebuild the model files in `models/` (for example after upgrading scikit-learn), run `python train.py`.
-
----
-
-## ✨ Key Features
-
-### 🎯 Core Functionality
-- **Risk Prediction:** 30-day hospital readmission probability (0-100%)
-- **AI Insights:** Personalized recommendations powered by Google Gemini 2.5 Flash
-- **Interactive Dashboard:** Risk gauge, feature importance, and visual analytics
-- **PDF Reports:** Downloadable comprehensive patient risk assessments
-- **Mobile-Responsive:** Auto-collapsing sidebar and optimized layouts
-
-### 🤖 Machine Learning
-- **17 Algorithms Trained:** Logistic Regression, KNN, Naive Bayes, Decision Tree, SVM, Random Forest, XGBoost, and more
-- **Ensemble Model:** Voting classifier combining top 3 models
-- **0.678 AUC-ROC:** on a highly imbalanced dataset (11% readmission rate)
-- **Feature Importance:** Transparent explanations of risk factors
-
-### 💡 AI-Powered Insights
-- **Multi-Key Rotation:** 5 Gemini API keys with automatic failover
-- **Contextual Recommendations:** Tailored advice based on patient profile
-- **Educational Content:** Explains medical concepts in patient-friendly language
-- **Dynamic Q&A:** Interactive follow-up questions
-
-## 📚 Documentation
-
-**[📖 Complete Project Overview →](PROJECT_OVERVIEW.md)**
-
-Comprehensive 3,000+ line technical documentation including:
-- Detailed explanations of all 17 ML algorithms
-- Complete methodology and mathematical foundations
-- Educational context for students and teachers
-- Model development pipeline
-- Performance analysis and comparisons
-- Future enhancement roadmap
-
----
-
-## 🛠️ Technology Stack
-
-**Machine Learning:** Python, Scikit-learn, XGBoost, Pandas, NumPy  
-**Web Framework:** Streamlit, Plotly, ReportLab  
-**AI Integration:** Google Gemini 2.5 Flash (Multi-key rotation)  
-**Development:** Jupyter Notebook, Git
-
----
-
-## 📁 Project Structure
-
-```plaintext
-ML/
-├── app.py                           # Main Streamlit app
-├── ReadmitRisk_Main_Notebook.ipynb  # Complete ML pipeline
-├── PROJECT_OVERVIEW.md              # Comprehensive documentation
-├── README.md                        # This quick start guide
-├── requirements.txt                 # Dependencies
-├── .streamlit/secrets.toml          # API keys (not in repo)
-├── dataset/
-│   └── diabetic_data.csv            # 101,767 patient records
-└── models/
-    ├── best_readmission_model.pkl   # Voting Ensemble
-    ├── scaler.pkl                   # Feature scaler
-    └── *.pkl                        # Other model components
-```
-
----
-
-## 📊 Model Performance
-
-Held-out test set (20%, stratified), decision threshold 0.5. Reproduce with `python train.py`.
-
-| Model | AUC-ROC | Precision | Recall | F1 |
-|-------|---------|-----------|--------|----|
-| XGBoost | 0.689 | 0.550 | 0.015 | 0.028 |
-| **Voting Ensemble (deployed)** | **0.678** | **0.344** | **0.122** | **0.180** |
-| Random Forest | 0.672 | 0.223 | 0.314 | 0.261 |
-| Logistic Regression | 0.645 | 0.172 | 0.516 | 0.258 |
-
-**Note:** Performance reflects realistic results on highly imbalanced healthcare data (11% readmission rate). See [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) for detailed analysis.
-
----
-
-## 📖 Usage
+API with Docker:
 
 ```bash
-# 1. Start the app
-streamlit run app.py
-
-# 2. Open browser at http://localhost:8501
-
-# 3. Enter patient data:
-   - Demographics (age, gender, race)
-   - Hospital stay details
-   - Medications and diagnoses
-   
-# 4. Get results:
-   - Risk score (0-100%)
-   - AI-powered recommendations
-   - Feature importance analysis
-   - Download PDF report
+docker build -t readmitrisk-api .
+docker run -p 8000:8000 readmitrisk-api
+curl -X POST localhost:8000/predict -H 'content-type: application/json' -d '{
+  "age": 72, "days_in_hospital": 6, "lab_tests": 55, "procedures": 1, "medications": 18,
+  "diagnoses_count": 9, "emergency_visits_last_year": 2, "inpatient_stays_last_year": 3,
+  "gender": "Female", "admission_type": "Emergency", "admission_source": "Emergency room",
+  "discharge_to": "Nursing facility", "primary_diagnosis": "Circulatory", "insulin": "Up"}'
 ```
 
----
+To turn on the Gemini note, copy `.streamlit/secrets.toml.example` to
+`.streamlit/secrets.toml` and add a key (on Streamlit Cloud: Settings > Secrets).
 
-## 🎓 Educational Value
+## Project layout
 
-This project demonstrates mastery of:
-- **Data Science:** Preprocessing, EDA, Feature Engineering
-- **Machine Learning:** 17 algorithms across all categories
-- **Model Evaluation:** Cross-validation, Multiple metrics
-- **Ensemble Methods:** Voting, Bagging, Boosting
-- **AI Integration:** LLM-powered insights
-- **Software Engineering:** Production-ready application
-- **Domain Knowledge:** Healthcare analytics
+```
+app.py                    Streamlit app (3 pages)
+api/main.py               FastAPI service
+readmitrisk/              features, model + explanations, Gemini note, PDF report
+train.py                  training, evaluation, tiers, charts
+models/                   readmitrisk_model.joblib, metrics.json
+reports/                  charts and old_vs_new.json
+scripts/                  compare_old_vs_new.py
+tests/                    pytest suite (data, model, API, app)
+notebooks/                the original coursework exploration
+docs/IMPROVEMENTS.md      what changed in 2.0 and why
+MODEL_CARD.md             intended use, data, metrics, limits
+```
 
-See [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) for complete learning outcomes.
+## Limits
 
----
+Decision support only. The data is from 1999 to 2008 and from US hospitals, so a hospital
+would need to retrain and re-check it on its own recent records. ROC-AUC 0.67 is good enough
+to decide who to call first, not to decide who gets care. More in
+[`MODEL_CARD.md`](MODEL_CARD.md).
 
-## 🔮 Future Enhancements
+## Author
 
-- SHAP explanations for predictions
-- Deep learning models (LSTM, Transformers)
-- Real-time monitoring dashboard
-- EHR system integration
-- Mobile app (iOS/Android)
-- Clinical validation studies
-
----
-
-## 📧 Contact
-
-**Developer:** Ashutosh Kumar Singh  
-**Live Deployment:** [https://readmitrisk.streamlit.app/](https://readmitrisk.streamlit.app/)  
-**Repository:** [GitHub]  
-**Documentation:** [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md)
-
-
-
----
-
-## ⚠️ Disclaimer
-
-**IMPORTANT:** This tool is for educational and informational purposes only. It is **NOT** a substitute for professional medical advice, diagnosis, or treatment. Always seek the advice of your physician or other qualified health provider with any questions you may have regarding a medical condition.
-
-The predictions are based on historical data and statistical models. Individual patient circumstances may vary significantly. Healthcare decisions should always be made in consultation with qualified medical professionals.
-
----
-
-## 📝 License
-
-This project is licensed under the **MIT License** - see [LICENSE](LICENSE) file for details.
-
----
-
-## 🙏 Acknowledgments
-
-- **UCI Machine Learning Repository** - Diabetes dataset
-- **Google** - Gemini AI API
-- **Streamlit** - Web framework
-- **Scikit-learn & XGBoost** - ML libraries
-- **Healthcare Community** - Domain inspiration
-
----
-
-**⭐ Star this project if you found it helpful!**
-
----
-
-## 🎯 Future Enhancements
-
-- [ ] Multi-disease support (heart failure, pneumonia, etc.)
-- [ ] Real-time EHR integration
-- [ ] Mobile app (iOS/Android)
-- [ ] Multilingual support
-- [ ] Telemedicine integration
-- [ ] Advanced visualizations (3D risk maps)
-- [ ] Patient tracking dashboard
-- [ ] Clinical trial matching
-
----
-
-**Built with ❤️ by Ashutosh Kumar Singh**  
-*Empowering patients through AI and predictive analytics*
-
----
-
-**Version:** 2.0  
-**Last Updated:** December 2025  
-**Status:** Production Ready ✅
+Ashutosh Kumar Singh. MIT licence.
