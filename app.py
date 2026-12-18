@@ -869,19 +869,24 @@ st.markdown("---")
 # Calculate Risk Button
 col_btn1, col_btn2, col_btn3 = st.columns([1, 2, 1])
 with col_btn2:
-    calculate_button = st.button("🔍 Analyze My Risk with AI", type="primary", use_container_width=True)
+    calculate_button = st.button("🔍 Analyze My Risk with AI", type="primary", width="stretch")
 
 if calculate_button:
     
     with st.spinner("🤖 AI is analyzing your health data..."):
         
-        # Map user inputs to encoded values (simplified encoding)
-        # In production, use the actual label_encoders from training
-        
+        # Encode categorical inputs with the same LabelEncoders used in training,
+        # so each choice maps to the exact integer the model learned.
+        def enc(column, value):
+            return int(label_encoders[column].transform([value])[0])
+
+        race_values = {'Caucasian': 'Caucasian', 'African American': 'AfricanAmerican',
+                       'Hispanic': 'Hispanic', 'Asian': 'Asian', 'Other': 'Other'}
+
         input_dict = {
-            'age': age_options.index(age),
-            'gender': 0 if gender == "Female" else 1,
-            'race': {'Caucasian': 0, 'African American': 1, 'Hispanic': 2, 'Asian': 3, 'Other': 4}[race],
+            'age': enc('age', age),
+            'gender': enc('gender', gender),
+            'race': enc('race', race_values[race]),
             'time_in_hospital': time_in_hospital,
             'num_lab_procedures': num_lab_procedures,
             'num_procedures': num_procedures,
@@ -901,13 +906,13 @@ if calculate_button:
             'diag_3': 250,  # Simplified - use same as primary
             'max_glu_serum': {'None (Not Tested)': 0, 'Normal': 1, '>200': 2, '>300': 3}[max_glu_serum],
             'A1Cresult': {'None (Not Tested)': 0, 'Normal': 1, '>7%': 2, '>8%': 3}[a1c_result],
-            'metformin': {'No': 0, 'Steady': 1, 'Up': 2, 'Down': 3}[metformin],
-            'insulin': {'No': 0, 'Steady': 1, 'Up': 2, 'Down': 3}[insulin],
-            'glyburide': {'No': 0, 'Steady': 1, 'Up': 2, 'Down': 3}[glyburide],
-            'glipizide': {'No': 0, 'Steady': 1, 'Up': 2, 'Down': 3}[glipizide],
-            'glimepiride': {'No': 0, 'Steady': 1, 'Up': 2, 'Down': 3}[glimepiride],
-            'change': 0 if change == "No" else 1,
-            'diabetesMed': 0 if diabetesMed == "No" else 1
+            'metformin': enc('metformin', metformin),
+            'insulin': enc('insulin', insulin),
+            'glyburide': enc('glyburide', glyburide),
+            'glipizide': enc('glipizide', glipizide),
+            'glimepiride': enc('glimepiride', glimepiride),
+            'change': enc('change', 'No' if change == "No" else 'Ch'),
+            'diabetesMed': enc('diabetesMed', diabetesMed)
         }
         
         # Create DataFrame matching training features
@@ -944,7 +949,7 @@ if calculate_button:
     with col_center:
         # Interactive gauge chart
         fig_gauge = create_risk_gauge(risk_percentage)
-        st.plotly_chart(fig_gauge, use_container_width=True, config={'displayModeBar': False})
+        st.plotly_chart(fig_gauge, width="stretch", config={'displayModeBar': False})
     
     with col_left:
         st.markdown(f"""
@@ -1050,7 +1055,7 @@ if calculate_button:
     with col_factors2:
         if risk_factors_impact:
             fig_factors = create_risk_factors_chart(risk_factors_impact)
-            st.plotly_chart(fig_factors, use_container_width=True, config={'displayModeBar': False})
+            st.plotly_chart(fig_factors, width="stretch", config={'displayModeBar': False})
     
     # AI-Powered Insights
     if gemini_model:
@@ -1143,7 +1148,7 @@ Always consult with your healthcare provider for medical decisions.
                 data=report_data,
                 file_name=f"readmitrisk_report_{datetime.now().strftime('%Y%m%d')}.txt",
                 mime="text/plain",
-                use_container_width=True
+                width="stretch"
             )
         
         with col_pdf:
@@ -1166,7 +1171,7 @@ Always consult with your healthcare provider for medical decisions.
                             data=pdf_data,
                             file_name=f"readmitrisk_report_{datetime.now().strftime('%Y%m%d')}.pdf",
                             mime="application/pdf",
-                            use_container_width=True,
+                            width="stretch",
                             key=f"pdf_download_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
                         )
                         print(">>> Download button created successfully")
