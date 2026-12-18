@@ -36,3 +36,22 @@ def test_about_page_shows_test_results():
                     "Who does it miss?", "Does it work as well for everyone?"):
         assert any(h.value == heading for h in at.subheader), heading
     assert "95% range" in text
+
+
+def test_new_model_file_replaces_the_cached_model(monkeypatch):
+    """A running app must not keep serving a model from before a redeploy."""
+    import sys
+    sys.path.insert(0, str(ROOT))
+    import app
+
+    calls = []
+    monkeypatch.setattr(app.ReadmitModel, "load", classmethod(lambda cls: calls.append(1) or object()))
+    times = iter([100.0, 100.0, 200.0])
+    monkeypatch.setattr(app, "MODEL_PATH", type("P", (), {"stat": lambda self: type("S", (), {"st_mtime": next(times)})()})())
+    app._load_model.clear()
+
+    first = app.load_model()
+    assert app.load_model() is first          # same file: cached
+    assert app.load_model() is not first      # new file: reloaded
+    assert len(calls) == 2
+    app._load_model.clear()
