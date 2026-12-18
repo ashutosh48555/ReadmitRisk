@@ -16,7 +16,8 @@ def test_one_patient_page_scores_a_patient():
     at.button[0].click().run()
     assert not at.exception
     assert any("chance of coming back" in m.value for m in at.markdown)
-    assert at.checkbox, "the care checklist should be shown"
+    assert any('class="steps"' in m.value for m in at.markdown), "care checklist missing"
+    assert any("Out of 100 patients with this score" in m.value for m in at.markdown)
 
 
 def test_discharge_list_ranks_the_sample():
@@ -30,4 +31,8 @@ def test_discharge_list_ranks_the_sample():
 def test_about_page_shows_test_results():
     at = page("about").run()
     assert not at.exception
-    assert len(at.metric) == 3
+    text = " ".join(m.value for m in at.markdown)
+    for heading in ("Is it better than simple rules?", "Do the percentages mean what they say?",
+                    "Who does it miss?", "Does it work as well for everyone?"):
+        assert any(h.value == heading for h in at.subheader), heading
+    assert "95% range" in text

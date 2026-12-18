@@ -105,6 +105,143 @@
       }
     ],
     "logistic_regression_roc_auc": 0.6618328402433673,
+    "confidence_95": {
+      "roc_auc": {
+        "low": 0.6557200984945437,
+        "high": 0.6836007081452147,
+        "n_boot": 1000
+      },
+      "pr_auc": {
+        "low": 0.20361432690575124,
+        "high": 0.2504408780686634,
+        "n_boot": 1000
+      },
+      "high_tier_recall": {
+        "low": 0.35752062128797046,
+        "high": 0.41113611851909954,
+        "n_boot": 1000
+      },
+      "high_tier_lift": {
+        "low": 1.8570201031154914,
+        "high": 2.0646730529608863,
+        "n_boot": 1000
+      }
+    },
+    "baselines": {
+      "random_list": {
+        "recall": 0.19573780426219572,
+        "precision": 0.11190788809211191,
+        "lift": 1.0
+      },
+      "most_prior_stays": {
+        "recall": 0.3316787003610108,
+        "precision": 0.18962848297213622,
+        "lift": 1.6945050630930691
+      },
+      "prior_visits_and_discharge": {
+        "recall": 0.34747292418772563,
+        "precision": 0.19865841073271415,
+        "lift": 1.7751957803832155
+      },
+      "logistic_regression": {
+        "recall": 0.37545126353790614,
+        "precision": 0.21465428276573786,
+        "lift": 1.9181336224400456
+      },
+      "readmitrisk": {
+        "recall": 0.3844765342960289,
+        "precision": 0.21981424148606812,
+        "lift": 1.9642426037487006
+      },
+      "flagged_share": 0.19573780426219572
+    },
+    "gain_vs": {
+      "prior_visits_and_discharge": {
+        "gain": 0.037003610108303275,
+        "low": 0.02149166031476805,
+        "high": 0.05466641498188609,
+        "share_of_samples_better": 1.0
+      },
+      "logistic_regression": {
+        "gain": 0.009025270758122761,
+        "low": -0.003011144916991845,
+        "high": 0.022106047862986478,
+        "share_of_samples_better": 0.936
+      }
+    },
+    "rule_any_prior_stay": {
+      "flagged_share": 0.3295121704878295,
+      "rule_recall": 0.48465703971119134,
+      "rule_precision": 0.1645977011494253,
+      "model_recall_same_share": 0.5428700361010831,
+      "model_precision_same_share": 0.18436781609195402
+    },
+    "calibration_stats": {
+      "mean_predicted": 0.1141735166311264,
+      "observed_rate": 0.11190788809211191,
+      "slope": 1.0027476730671405,
+      "intercept": -0.018450129584684102,
+      "ece": 0.0048115549315775104
+    },
+    "error_analysis": {
+      "caught_high": {
+        "patients": 852,
+        "no_prior_stay": 0.18896713615023475,
+        "no_er_visit": 0.7288732394366197,
+        "discharged_home": 0.3427230046948357,
+        "median_days": 4.0,
+        "median_age": 65.0,
+        "main_diagnosis_top": {
+          "Circulatory": 0.272,
+          "Other": 0.201,
+          "Diabetes": 0.14
+        }
+      },
+      "missed_low": {
+        "patients": 649,
+        "no_prior_stay": 0.9476117103235747,
+        "no_er_visit": 0.9583975346687211,
+        "discharged_home": 0.8320493066255779,
+        "median_days": 3.0,
+        "median_age": 65.0,
+        "main_diagnosis_top": {
+          "Circulatory": 0.354,
+          "Other": 0.16,
+          "Respiratory": 0.131
+        }
+      },
+      "all_readmitted": {
+        "patients": 2216,
+        "no_prior_stay": 0.5153429602888087,
+        "no_er_visit": 0.842057761732852,
+        "discharged_home": 0.4878158844765343,
+        "median_days": 4.0,
+        "median_age": 65.0,
+        "main_diagnosis_top": {
+          "Circulatory": 0.312,
+          "Other": 0.182,
+          "Respiratory": 0.117
+        }
+      },
+      "share_of_readmissions_in_low_tier": 0.29287003610108303,
+      "readmit_rate_no_prior_stay": 0.08601340664306696,
+      "readmit_rate_with_prior_stay": 0.1645977011494253
+    },
+    "per_100_discharges": {
+      "High": {
+        "patients": 19.6,
+        "readmitted": 4.3
+      },
+      "Medium": {
+        "patients": 30.0,
+        "readmitted": 3.6
+      },
+      "Low": {
+        "patients": 50.5,
+        "readmitted": 3.3
+      },
+      "all_readmitted": 11.2
+    },
     "fairness": {
       "race": {
         "AfricanAmerican": {
