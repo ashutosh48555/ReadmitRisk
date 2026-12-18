@@ -1,0 +1,7 @@
+# Extra packages for the notebook and experiments (not needed by the deployed app)
+-r requirements.txt
+jupyter
+matplotlib
+seaborn
+mlxtend
+imbalanced-learn

@@ -10,7 +10,7 @@
 **Developer:** Ashutosh Kumar Singh  
 **Dataset:** UCI Diabetes 130-US Hospitals (101,767 patient records)  
 **Model:** Voting Ensemble (Random Forest + XGBoost + Logistic Regression)  
-**Performance:** 69.3% AUC-ROC
+**Performance:** 0.678 AUC-ROC on a held-out 20% test set
 
 📖 **[Read Comprehensive Documentation →](PROJECT_OVERVIEW.md)**
 🌐 **[Live Streamlit App →](https://readmitrisk.streamlit.app/)**
@@ -20,7 +20,7 @@
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Python 3.8+
+- Python 3.11+
 - 4GB RAM (8GB recommended)
 - Google Gemini API keys (for AI insights)
 
@@ -28,8 +28,8 @@
 
 ```bash
 # 1. Clone repository
-git clone https://github.com/yourusername/readmitrisk-ai.git
-cd readmitrisk-ai
+git clone https://github.com/ashutosh48555/ReadmitRisk.git
+cd ReadmitRisk
 
 # 2. Create virtual environment
 python -m venv venv
@@ -48,7 +48,9 @@ echo 'GEMINI_MODEL = "gemini-2.5-flash"' >> .streamlit/secrets.toml
 streamlit run app.py
 ```
 
-**Access at:** http://localhost:8502
+**Access at:** http://localhost:8501
+
+To rebuild the model files in `models/` (for example after upgrading scikit-learn), run `python train.py`.
 
 ---
 
@@ -64,7 +66,7 @@ streamlit run app.py
 ### 🤖 Machine Learning
 - **17 Algorithms Trained:** Logistic Regression, KNN, Naive Bayes, Decision Tree, SVM, Random Forest, XGBoost, and more
 - **Ensemble Model:** Voting classifier combining top 3 models
-- **69.3% AUC-ROC:** Strong performance on highly imbalanced dataset
+- **0.678 AUC-ROC:** on a highly imbalanced dataset (11% readmission rate)
 - **Feature Importance:** Transparent explanations of risk factors
 
 ### 💡 AI-Powered Insights
@@ -118,12 +120,14 @@ ML/
 
 ## 📊 Model Performance
 
-| Model | AUC-ROC | F1-Score | Training Time |
-|-------|---------|----------|---------------|
-| **Voting Ensemble** | **69.3%** | **30.1%** | 45s |
-| XGBoost | 69.1% | 29.3% | 18s |
-| Random Forest | 68.9% | 28.3% | 22s |
-| Logistic Regression | 67.8% | 26.5% | 3s |
+Held-out test set (20%, stratified), decision threshold 0.5. Reproduce with `python train.py`.
+
+| Model | AUC-ROC | Precision | Recall | F1 |
+|-------|---------|-----------|--------|----|
+| XGBoost | 0.689 | 0.550 | 0.015 | 0.028 |
+| **Voting Ensemble (deployed)** | **0.678** | **0.344** | **0.122** | **0.180** |
+| Random Forest | 0.672 | 0.223 | 0.314 | 0.261 |
+| Logistic Regression | 0.645 | 0.172 | 0.516 | 0.258 |
 
 **Note:** Performance reflects realistic results on highly imbalanced healthcare data (11% readmission rate). See [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md) for detailed analysis.
 
@@ -135,7 +139,7 @@ ML/
 # 1. Start the app
 streamlit run app.py
 
-# 2. Open browser at http://localhost:8502
+# 2. Open browser at http://localhost:8501
 
 # 3. Enter patient data:
    - Demographics (age, gender, race)
