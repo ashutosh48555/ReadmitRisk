@@ -1,0 +1,34 @@
+{
+  "stays": 101766,
+  "patients": 71518,
+  "random_row_split": {
+    "test_patients": 18387,
+    "test_patients_also_in_training": 7001,
+    "roc_auc": 0.6777345462637874
+  },
+  "patient_split": {
+    "roc_auc": 0.6626797523556321,
+    "pr_auc": 0.20340968859259173
+  },
+  "threshold_0.5": {
+    "share_flagged": 0.03984518433980053,
+    "readmissions_caught": 0.11761971176197118
+  },
+  "top_20pct": {
+    "readmissions_caught": 0.37099023709902373,
+    "lift": 1.8547671169081184
+  },
+  "smote": {
+    "cv_auc_smote_before_cv": 0.9137617494793504,
+    "cv_auc_smote_inside_cv": 0.5793320129747048,
+    "test_auc_with_smote": 0.5823161675666906
+  },
+  "missing_share": {
+    "A1Cresult": 0.8327732248491637,
+    "max_glu_serum": 0.9474677200636755
+  },
+  "expired_or_hospice": {
+    "stays": 2423,
+    "readmit_rate": 0.017746595130004126
+  }
+}
