@@ -39,6 +39,9 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from readmitrisk.features import (AUDIT_FIELDS, BOOL_FEATURES, CATEGORICAL_FEATURES,
                                   NUMERIC_FEATURES, PATIENT_FIELDS, TARGET,
                                   load_training_table, validate_patients)
+from readmitrisk.evaluation import (baselines, bootstrap_ci, calibration_stats,
+                                   capture, error_analysis, paired_gain,
+                                   per_100, rule_any_prior_stay)
 from readmitrisk.model import ReadmitModel, build_pipeline
 
 ROOT = Path(__file__).resolve().parent
@@ -55,18 +58,6 @@ def baseline_pipeline() -> Pipeline:
         ("num", StandardScaler(), NUMERIC_FEATURES + BOOL_FEATURES),
     ])
     return Pipeline([("prep", pre), ("model", LogisticRegression(max_iter=2000))])
-
-
-def capture(y, p, top_share=None, cutoff=None):
-    """Share of readmissions caught if we flag the riskiest patients."""
-    flag = p >= (np.quantile(p, 1 - top_share) if cutoff is None else cutoff)
-    caught = (flag & (y == 1)).sum()
-    return {
-        "flagged_share": float(flag.mean()),
-        "recall": float(caught / y.sum()),
-        "precision": float(caught / max(flag.sum(), 1)),
-        "lift": float((caught / max(flag.sum(), 1)) / y.mean()),
-    }
 
 
 def summary(y, p) -> dict:
@@ -135,7 +126,27 @@ def main():
         for b in sorted(set(bins))
     ]
     baseline = baseline_pipeline().fit(Xd, yd)
-    test_metrics["logistic_regression_roc_auc"] = float(roc_auc_score(yt, baseline.predict_proba(Xt)[:, 1]))
+    p_lr = baseline.predict_proba(Xt)[:, 1]
+    test_metrics["logistic_regression_roc_auc"] = float(roc_auc_score(yt, p_lr))
+
+    # Why the test number can be trusted (see docs/EVALUATION.md)
+    gt = groups[test]
+    print("Bootstrapping 95% ranges over test patients...")
+    test_metrics["confidence_95"] = bootstrap_ci(yt, pt, gt, high_cut)
+    test_metrics["baselines"] = baselines(Xt.reset_index(drop=True), yt, pt,
+                                          share=float((pt >= high_cut).mean()), baseline_lr_p=p_lr)
+    xt = Xt.reset_index(drop=True)
+    best_rule = (xt["inpatient_stays_last_year"] + 0.5 * xt["emergency_visits_last_year"]
+                 + (xt["discharge_to"] != "Home").astype(int)).to_numpy()
+    share = float((pt >= high_cut).mean())
+    test_metrics["gain_vs"] = {
+        "prior_visits_and_discharge": paired_gain(yt, pt, best_rule, gt, share),
+        "logistic_regression": paired_gain(yt, pt, p_lr, gt, share),
+    }
+    test_metrics["rule_any_prior_stay"] = rule_any_prior_stay(Xt.reset_index(drop=True), yt, pt)
+    test_metrics["calibration_stats"] = calibration_stats(yt, pt)
+    test_metrics["error_analysis"] = error_analysis(Xt.reset_index(drop=True), yt, test_tiers)
+    test_metrics["per_100_discharges"] = per_100(yt, test_tiers)
 
     # Fairness audit: does the model work as well for every group?
     audit = table.iloc[test].reset_index(drop=True)
@@ -180,6 +191,15 @@ def main():
     print(f"High tier: flags {t['high_tier']['flagged_share']:.1%}, catches "
           f"{t['high_tier']['recall']:.1%} of readmissions, lift {t['high_tier']['lift']:.2f}x")
     print("Tier readmit rates:", {k: f"{v:.1%}" for k, v in t["tier_readmit_rate"].items()})
+    ci = t["confidence_95"]
+    print(f"95% ranges: AUC {ci['roc_auc']['low']:.3f}-{ci['roc_auc']['high']:.3f}, "
+          f"High-tier catch {ci['high_tier_recall']['low']:.1%}-{ci['high_tier_recall']['high']:.1%}")
+    b = t["baselines"]
+    print("Same-size call lists, readmissions caught: " + ", ".join(
+        f"{k} {v['recall']:.1%}" for k, v in b.items() if isinstance(v, dict)))
+    cs = t["calibration_stats"]
+    print(f"Calibration: predicted {cs['mean_predicted']:.3f} vs observed {cs['observed_rate']:.3f}, "
+          f"slope {cs['slope']:.2f}, ECE {cs['ece']:.4f}")
 
     make_charts(yt, pt, final, Xt, high_cut)
     write_sample(test)

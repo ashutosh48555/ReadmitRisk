@@ -23,7 +23,8 @@ numbers come from `python train.py`, which writes `models/metrics.json`.
 | Race as an input | Yes | No, and the model is audited across race and gender |
 | Model file | 4 pickles, 17 MB, that had to match each other | One pipeline file, 160 KB |
 | Ways to run | Streamlit only | Streamlit app, REST API, Docker image |
-| Automatic checks | None | 28 tests on Python 3.11 to 3.13, run on every pull request |
+| Proof the score is real | One number, no error bars | 95% ranges, comparison with simple rules, calibration and error analysis ([EVALUATION.md](EVALUATION.md)) |
+| Automatic checks | None | 35 tests on Python 3.11 to 3.13, run on every pull request |
 
 ---
 
@@ -190,7 +191,7 @@ lets you download the ranked list. `POST /predict/batch` does the same over the 
 - `api/main.py`: a FastAPI service with `/health`, `/predict` and `/predict/batch`. Inputs
   are checked, and an unknown value such as `discharge_to: "Mars"` gets a clear 422 error.
 - `Dockerfile` for the API, running as a non-root user with a health check.
-- `tests/`: 28 tests covering the data mapping, the model, the API and every app page.
+- `tests/`: 35 tests covering the data mapping, the model, the evaluation checks, the API and every app page.
   GitHub Actions runs them on Python 3.11, 3.12 and 3.13 and builds the Docker image on
   every push and pull request.
 

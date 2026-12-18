@@ -36,17 +36,25 @@ Race is not an input. It is used only for the fairness check below.
 80/20 split by patient. Cut-offs and model choice used only the 80%, with 5-fold
 `GroupKFold`. Results on the held-out 20% (13,998 patients, 19,802 stays):
 
-| Metric | Value |
-|---|---|
-| ROC-AUC | 0.670 |
-| PR-AUC | 0.227 (base rate 0.112) |
-| Brier score | 0.095 |
-| Top 10% flagged | catches 24% of readmissions |
-| High tier (top 20%) | catches 38%, lift 1.96x |
-| Top 30% flagged | catches 51% |
-| Logistic regression baseline | ROC-AUC 0.662 |
+| Metric | Value | 95% range (patient bootstrap) |
+|---|---|---|
+| ROC-AUC | 0.670 | 0.656 to 0.684 |
+| PR-AUC | 0.227 (base rate 0.112) | 0.204 to 0.250 |
+| Brier score | 0.095 | |
+| Top 10% flagged | catches 24% of readmissions | |
+| High tier (top 20%) | catches 38.4%, lift 1.96x | 35.8% to 41.1%; lift 1.86 to 2.06 |
+| Top 30% flagged | catches 51% | |
+| Logistic regression baseline | ROC-AUC 0.662; High-tier size list catches 37.5% | |
+| Best simple rule (past stays, ER visits, not going home) | catches 34.7% at the same list size | model gain +2.1 to +5.5 points |
+| Calibration | mean predicted 11.4%, observed 11.2%, slope 1.00, ECE 0.005 | |
 
-Full numbers, including calibration by decile, are in `models/metrics.json`.
+Full numbers are in `models/metrics.json`; the method and what each number means are in
+[`docs/EVALUATION.md`](docs/EVALUATION.md).
+
+## Errors
+
+29% of readmissions fall in the Low tier. 95% of those patients had no hospital stay in
+the past year and 83% went home, so the record gives no sign of their risk.
 
 ## Fairness check (held-out patients)
 

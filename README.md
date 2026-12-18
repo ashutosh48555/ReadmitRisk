@@ -11,18 +11,37 @@ over a REST API.
 
 ![tests](https://github.com/ashutosh48555/ReadmitRisk/actions/workflows/ci.yml/badge.svg)
 
+![One patient scored in the app: 20% risk, High tier, with the reasons and follow-up steps](docs/screenshots/one_patient.jpg)
+
 ## Results on 13,998 patients the model never saw
 
-| | |
-|---|---|
-| ROC-AUC | **0.670** (5-fold CV 0.670 ± 0.010; logistic regression baseline 0.662) |
-| High tier (riskiest 20%) | catches **38%** of readmissions, **1.96x** better than random |
-| Readmitted within 30 days, by tier | High 22.0%, Medium 12.0%, Low 6.5% |
-| Calibration | Brier score 0.095; predicted and actual rates match by decile |
+| | Result | 95% range |
+|---|---|---|
+| Readmissions caught by the High tier (riskiest 20%) | **38.4%** | 35.8% to 41.1% |
+| Better than a random list | **1.96x** | 1.86 to 2.06 |
+| ROC-AUC | **0.670** | 0.656 to 0.684 |
+| Gain over the best simple rule, same list size | **+3.7** readmissions per 100 | +2.1 to +5.5 |
+| Average predicted risk vs real rate | 11.4% vs 11.2% | calibration slope 1.00 |
+| Readmitted within 30 days, by tier | High 22.0%, Medium 12.0%, Low 6.5% | |
 
-The model was tested on patients, not rows, so nobody in the test set was seen during
-training. See [`docs/IMPROVEMENTS.md`](docs/IMPROVEMENTS.md) for why that matters and what
-the original version got wrong.
+## Why these numbers can be trusted
+
+- **Tested on unseen patients.** Split by patient, not row; the test set was used once.
+  A row split let 7,001 test patients leak into training in the original version.
+- **Not luck.** The 95% ranges come from re-drawing the test patients 1,000 times.
+- **Beats what a nurse could do without it.** At the same list size, the model catches
+  38.4% of readmissions against 34.7% for the best rule of thumb, and the gain stays above
+  zero in every bootstrap sample. Its edge over plain logistic regression (37.5%) is small,
+  and the write-up says so.
+- **The percentages are honest.** Calibration slope 1.00, average gap 0.5 points.
+- **Known blind spot.** 95% of the readmissions it misses are first-time patients going
+  home; the record has nothing that separates them.
+- **Fair across groups.** Race is not an input; flag and catch rates are similar across
+  gender and race.
+
+Full evidence: [`docs/EVALUATION.md`](docs/EVALUATION.md). Step-by-step rebuild with
+outputs: [`notebooks/walkthrough.ipynb`](notebooks/walkthrough.ipynb). What changed from
+the original coursework and why: [`docs/IMPROVEMENTS.md`](docs/IMPROVEMENTS.md).
 
 ![Readmissions caught vs patients flagged](reports/capture_curve.png)
 
@@ -43,7 +62,8 @@ they cannot call everyone. ReadmitRisk gives them a ranked list and a reason for
   reason and next step for each.
 - **Handoff note (optional):** Gemini writes a short note for the care team using only the
   model's reasons. Without an API key the checklist still works.
-- **How good is it?:** the test results and a fairness check across gender and race.
+- **How good is it?:** the test results with 95% ranges, a comparison with simple rules,
+  calibration, who the model misses and a fairness check across gender and race.
 
 ## How it works
 
@@ -76,8 +96,8 @@ pip install -r requirements-dev.txt
 
 streamlit run app.py                    # the app, at http://localhost:8501
 uvicorn api.main:app --port 8000        # the API, docs at http://localhost:8000/docs
-pytest                                  # 28 tests
-python train.py                         # retrain (about 20 s) and redraw reports/
+pytest                                  # 35 tests
+python train.py                         # retrain and re-run every check (about 30 s)
 python scripts/compare_old_vs_new.py    # re-measure the old pipeline's problems
 ```
 
@@ -101,13 +121,17 @@ To turn on the Gemini note, copy `.streamlit/secrets.toml.example` to
 ```
 app.py                    Streamlit app (3 pages)
 api/main.py               FastAPI service
-readmitrisk/              features, model + explanations, Gemini note, PDF report
+readmitrisk/              features, model + explanations, evaluation checks,
+                          Gemini note, PDF report
 train.py                  training, evaluation, tiers, charts
 models/                   readmitrisk_model.joblib, metrics.json
 reports/                  charts and old_vs_new.json
 scripts/                  compare_old_vs_new.py
-tests/                    pytest suite (data, model, API, app)
-notebooks/                the original coursework exploration
+tests/                    pytest suite (data, model, evaluation, API, app)
+notebooks/walkthrough.ipynb  rebuild and check every number, with outputs
+notebooks/coursework_exploration.ipynb  the original coursework
+docs/EVALUATION.md        how it is tested and why the numbers are real
+docs/INTERVIEW_GUIDE.md   pitch, each part explained, likely questions
 docs/IMPROVEMENTS.md      what changed in 2.0 and why
 MODEL_CARD.md             intended use, data, metrics, limits
 ```

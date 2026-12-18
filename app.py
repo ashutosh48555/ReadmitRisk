@@ -50,6 +50,26 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .reason .value { font-weight: 600; font-variant-numeric: tabular-nums; }
 .reason .bar { grid-column: 1 / span 2; height: 4px; border-radius: 2px; }
 .muted { color: #52606D; font-size: .95rem; max-width: 70ch; }
+.band-labels { margin-bottom: 1.6rem; }
+.plain { color: #1C2B36; margin: .9rem 0 0; max-width: 60ch; }
+.steps { list-style: none; padding: 0; margin: .3rem 0 1.2rem; }
+.steps li { position: relative; padding: .5rem 0 .5rem 1.8rem; border-bottom: 1px solid #D9E2EA; line-height: 1.45; }
+.steps li::before { content: ""; position: absolute; left: 0; top: .72rem; width: 14px; height: 14px;
+                    border: 1.5px solid #9AA5B1; border-radius: 3px; }
+.stat { padding: .2rem 0 .8rem; }
+.stat .label { color: #52606D; font-size: .9rem; }
+.stat .value { font-size: 2.4rem; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.stat .range { color: #52606D; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.per100 { display: grid; grid-template-columns: 7rem 1fr 6rem; gap: .5rem 1rem; align-items: center;
+          max-width: 760px; margin: .6rem 0 1rem; font-variant-numeric: tabular-nums; }
+.per100 .track { height: 22px; display: flex; border-radius: 3px; overflow: hidden; background: #EEF2F6; }
+.per100 .num { text-align: right; color: #1C2B36; }
+.cmp { display: grid; grid-template-columns: 17rem 1fr 3.5rem; gap: .45rem 1rem; align-items: center;
+       max-width: 760px; margin: .6rem 0 1rem; font-variant-numeric: tabular-nums; }
+.cmp .bar { height: 12px; border-radius: 2px; background: #9AA5B1; }
+.cmp .bar.us { background: #0F766E; }
+.cmp .num { text-align: right; }
+.cmp .who.us { font-weight: 600; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -117,14 +137,14 @@ def patient_form() -> dict | None:
         glucose = c2.selectbox("Max glucose result", GLUCOSE_RESULTS)
         insulin = c1.selectbox("Insulin dose", DOSE_CHANGES, index=1)
         metformin = c2.selectbox("Metformin dose", DOSE_CHANGES)
-        changed = c1.toggle("Diabetes meds changed this stay", value=False)
-        on_meds = c2.toggle("On diabetes medication", value=True)
+        changed = st.toggle("Diabetes medication changed during this stay", value=False)
+        on_meds = st.toggle("Taking diabetes medication", value=True)
 
-        st.markdown("**History and patient**")
+        st.markdown("**History and patient** (the year before this stay)")
         c1, c2, c3 = st.columns(3)
-        inpatient = c1.number_input("Hospital stays, past year", 0, 21, 0)
-        emergency = c2.number_input("ER visits, past year", 0, 76, 0)
-        outpatient = c3.number_input("Outpatient visits, past year", 0, 42, 0)
+        inpatient = c1.number_input("Past-year stays", 0, 21, 0, help="Hospital admissions in the year before this one")
+        emergency = c2.number_input("Past-year ER visits", 0, 76, 0)
+        outpatient = c3.number_input("Past-year clinic visits", 0, 42, 0, help="Outpatient visits in the past year")
         c1, c2 = st.columns(2)
         age = c1.number_input("Age", 18, 99, 68)
         gender = c2.selectbox("Gender", ["Female", "Male"])
@@ -168,11 +188,18 @@ def one_patient():
             return
         patient = st.session_state["patient"]
         color = TIER_COLOR[pred.tier]
+        cal = model.metrics["test"]["calibration_stats"]
         st.markdown(
             f'<div class="risk-number" style="color:{color}">{pred.risk:.0%}</div>'
             f'<div class="risk-caption">chance of coming back within 30 days. '
             f'<b style="color:{color}">{pred.tier} risk</b>, riskier than {pred.percentile}% '
             f"of discharged patients.</div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f'<p class="plain">Out of 100 patients with this score, about {round(pred.risk * 100)} '
+            "come back within 30 days. On patients it never saw, the model's average prediction "
+            f"was {cal['mean_predicted']:.1%} and the real rate was {cal['observed_rate']:.1%}.</p>",
             unsafe_allow_html=True,
         )
         st.markdown(risk_band(model, pred), unsafe_allow_html=True)
@@ -190,8 +217,8 @@ def one_patient():
 
         actions = care_actions(pred)
         st.markdown("**Before this patient leaves**")
-        for a in actions:
-            st.checkbox(a, key=f"act-{a}")
+        st.markdown('<ul class="steps">' + "".join(f"<li>{a}</li>" for a in actions) + "</ul>",
+                    unsafe_allow_html=True)
 
         if st.button("Write a handoff note with Gemini"):
             with st.spinner("Writing the note"):
@@ -264,22 +291,105 @@ def discharge_list():
                        file_name="ranked_discharges.csv", mime="text/csv")
 
 
+PRETTY = {"AfricanAmerican": "African American"}
+
+
+def stat(label: str, value: str, ci: dict | None, fmt: str) -> str:
+    rng = f"95% range {ci['low']:{fmt}} to {ci['high']:{fmt}}" if ci else "&nbsp;"
+    return (f'<div class="stat"><div class="label">{label}</div>'
+            f'<div class="value">{value}</div><div class="range">{rng}</div></div>')
+
+
 def about():
     model = load_model()
     m = model.metrics
     t = m["test"]
-    st.title("How good is the model?")
+    ci = t["confidence_95"]
+    st.title("How good is it, and why trust the number?")
     st.markdown(
-        f"Tested on **{m['data']['test_patients']:,} patients the model never saw** "
-        f"({m['data']['test_stays']:,} hospital stays). Stays that ended in death or hospice are "
-        "left out, because those patients cannot be readmitted."
+        f"Every number on this page comes from **{m['data']['test_patients']:,} patients the model "
+        f"never saw** ({m['data']['test_stays']:,} hospital stays). No patient appears in both "
+        "training and testing, and the test set was used once, at the end. Stays that ended in "
+        "death or hospice are left out, because those patients cannot be readmitted."
     )
     c1, c2, c3 = st.columns(3)
-    c1.metric("Readmissions caught by the High tier", f"{t['high_tier']['recall']:.0%}",
-              help="The High tier is about 20% of patients")
-    c2.metric("Better than a random list", f"{t['high_tier']['lift']:.1f}x")
-    c3.metric("ROC-AUC on unseen patients", f"{t['roc_auc']:.3f}")
+    c1.markdown(stat("Readmissions caught by the High tier", f"{t['high_tier']['recall']:.0%}",
+                     ci["high_tier_recall"], ".0%"), unsafe_allow_html=True)
+    c2.markdown(stat("Better than a random list", f"{t['high_tier']['lift']:.1f}x",
+                     ci["high_tier_lift"], ".2f"), unsafe_allow_html=True)
+    c3.markdown(stat("ROC-AUC on unseen patients", f"{t['roc_auc']:.3f}",
+                     ci["roc_auc"], ".3f"), unsafe_allow_html=True)
+    st.caption("The 95% range shows how much a number moves if you re-draw the test patients "
+               "1,000 times. A narrow range means the result is not luck.")
+
+    st.subheader("Out of every 100 discharged patients")
+    p100 = t["per_100_discharges"]
+    rows = []
+    for tier in ("High", "Medium", "Low"):
+        n, back = p100[tier]["patients"], p100[tier]["readmitted"]
+        rows.append(
+            f'<span class="who">{tier} tier</span>'
+            f'<div class="track"><div style="width:{back / n * 100:.1f}%;background:{TIER_COLOR[tier]}"></div></div>'
+            f'<span class="num">{back:.1f} of {n:.0f}</span>')
+    st.markdown('<div class="per100">' + "".join(rows) + "</div>", unsafe_allow_html=True)
+    st.markdown(
+        f'<p class="muted">About {p100["all_readmitted"]:.0f} of every 100 patients come back. '
+        f"Calling the {p100['High']['patients']:.0f} High-tier patients reaches "
+        f"{p100['High']['readmitted']:.1f} of them. The bars show how many in each tier came back."
+        "</p>", unsafe_allow_html=True)
     st.image(str(ROOT / "reports" / "capture_curve.png"), width=520)
+
+    st.subheader("Is it better than simple rules?")
+    b = t["baselines"]
+    names = [("random_list", "Random list"),
+             ("most_prior_stays", "Most past-year stays"),
+             ("prior_visits_and_discharge", "Past stays, ER visits, not going home"),
+             ("logistic_regression", "Logistic regression"),
+             ("readmitrisk", "ReadmitRisk")]
+    top = max(b[k]["recall"] for k, _ in names if k in b)
+    rows = []
+    for key, name in names:
+        if key not in b:
+            continue
+        us = " us" if key == "readmitrisk" else ""
+        rows.append(f'<span class="who{us}">{name}</span>'
+                    f'<div class="bar{us}" style="width:{b[key]["recall"] / top * 100:.0f}%"></div>'
+                    f'<span class="num">{b[key]["recall"]:.0%}</span>')
+    st.markdown('<div class="cmp">' + "".join(rows) + "</div>", unsafe_allow_html=True)
+    g_rule, g_lr = t["gain_vs"]["prior_visits_and_discharge"], t["gain_vs"]["logistic_regression"]
+    st.markdown(
+        f'<p class="muted">Each option picks the same {b["flagged_share"]:.0%} of patients; the bar '
+        "is the share of real readmissions on that list. A nurse's rule of thumb already does well, "
+        f"because past admissions are the strongest signal. The model catches "
+        f"{g_rule['gain'] * 100:.1f} more of every 100 readmissions than the best rule "
+        f"(95% range {g_rule['low'] * 100:.1f} to {g_rule['high'] * 100:.1f}), so that gain is real. "
+        f"Its edge over plain logistic regression is small ({g_lr['gain'] * 100:.1f}, range "
+        f"{g_lr['low'] * 100:.1f} to {g_lr['high'] * 100:.1f}).</p>",
+        unsafe_allow_html=True)
+
+    st.subheader("Do the percentages mean what they say?")
+    cal = t["calibration_stats"]
+    c1, c2 = st.columns([5, 6], gap="large")
+    c1.image(str(ROOT / "reports" / "calibration.png"))
+    c2.markdown(
+        f"When the model says 20%, about 20% should come back. On the test patients it predicted "
+        f"**{cal['mean_predicted']:.1%}** on average and **{cal['observed_rate']:.1%}** came back.\n\n"
+        f"- **Calibration slope {cal['slope']:.2f}.** 1.00 is perfect; below 1 would mean the risks "
+        "are too extreme.\n"
+        f"- **Average gap {cal['ece'] * 100:.1f} points** between predicted and real rates across "
+        "ten risk groups.\n\n"
+        "That is why the app can show a percentage and not just a ranking.")
+
+    st.subheader("Who does it miss?")
+    e = t["error_analysis"]
+    miss = e["missed_low"]
+    st.markdown(
+        f"{e['share_of_readmissions_in_low_tier']:.0%} of readmissions land in the Low tier. "
+        f"Of those patients, **{miss['no_prior_stay']:.0%} had no hospital stay in the past year** "
+        f"and {miss['discharged_home']:.0%} went home. On paper they look like everyone else: "
+        f"first-time patients come back {e['readmit_rate_no_prior_stay']:.1%} of the time, against "
+        f"{e['readmit_rate_with_prior_stay']:.1%} for patients with a past stay. Catching them would "
+        "need data this dataset does not have, such as social support or whether follow-up happened.")
 
     st.subheader("Does it work as well for everyone?")
     st.markdown(
@@ -287,18 +397,27 @@ def about():
         "model flags and catches readmissions at similar rates across groups. Groups with fewer "
         "than 200 test stays are left out.</p>", unsafe_allow_html=True)
     rows = [
-        {"Group": f"{group}", "Test stays": g["stays"], "Readmitted": g["readmit_rate"],
-         "Put in High tier": g["flagged_high"], "Readmissions caught": g["high_tier_recall"],
-         "ROC-AUC": round(g["roc_auc"], 3)}
+        {"Group": PRETTY.get(group, group), "Test stays": g["stays"],
+         "Readmitted": 100 * g["readmit_rate"], "Put in High tier": 100 * g["flagged_high"],
+         "Readmissions caught": 100 * g["high_tier_recall"], "ROC-AUC": g["roc_auc"]}
         for col in ("gender", "race") for group, g in t["fairness"][col].items()
     ]
-    pct = st.column_config.NumberColumn(format="percent")
+    pct = st.column_config.NumberColumn(format="%.1f%%")
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
-        "Readmitted": pct, "Put in High tier": pct, "Readmissions caught": pct})
+        "Test stays": st.column_config.NumberColumn(format="localized"),
+        "Readmitted": pct, "Put in High tier": pct, "Readmissions caught": pct,
+        "ROC-AUC": st.column_config.NumberColumn(format="%.3f")})
+    st.caption("Small groups (Hispanic, Other, Unknown) have wide error bars, so their numbers move "
+               "a lot from sample to sample.")
+
+    st.subheader("Limits")
     st.markdown(
-        "Decision support only. The data comes from 130 US hospitals between 1999 and 2008, so the "
-        "model would need re-checking on a hospital's own recent data before real use."
-    )
+        "- Decision support only. A clinician decides; the model ranks.\n"
+        "- The data comes from 130 US hospitals between 1999 and 2008. A hospital would need to "
+        "re-check it on its own recent patients before real use.\n"
+        "- It sees only what is in the discharge record. Social support, follow-up care and "
+        "lab values beyond HbA1c and glucose are not in the data.\n"
+        "- The reasons shown are what drove this model's score, not proof of cause.")
 
 
 if __name__ == "__main__":  # Streamlit runs the script as __main__
