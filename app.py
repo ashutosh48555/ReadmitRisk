@@ -15,6 +15,7 @@ import pandas as pd
 import streamlit as st
 
 from readmitrisk import ReadmitModel, care_actions, raw_to_patients
+from readmitrisk.model import MODEL_PATH
 from readmitrisk.advice import gemini_note
 from readmitrisk.features import (A1C_RESULTS, ADMISSION_SOURCES,
                                   ADMISSION_TYPES, DIAGNOSIS_GROUPS,
@@ -77,8 +78,14 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 
 
 @st.cache_resource
-def load_model() -> ReadmitModel:
+def _load_model(version: float) -> ReadmitModel:
+    # `version` is the model file's modified time. A new model file gives a new
+    # cache key, so a running app picks up a retrained model without a reboot.
     return ReadmitModel.load()
+
+
+def load_model() -> ReadmitModel:
+    return _load_model(MODEL_PATH.stat().st_mtime)
 
 
 def secrets_dict() -> dict:
